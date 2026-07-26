@@ -1,0 +1,42 @@
+# PolyDAQ Design Notes
+
+## Purpose
+
+PolyDAQ is being modernized incrementally. The established laboratory workflow and scientific behavior are preserved while implementation responsibilities are separated so the software can survive future Raspberry Pi OS, Qt, plotting, and hardware changes.
+
+## Requirements versus rationale
+
+The behavior inventory records **what** PolyDAQ must do. This document records **why** the modernized code is organized as it is. Significant decisions also receive a short architectural decision record in [`decisions/`](decisions/).
+
+## Design principles
+
+1. Preserve user-visible behavior unless a change is explicitly approved.
+2. Keep Qt out of configuration, calibration, acquisition, hardware, and file-writing modules.
+3. Communicate with hardware only through a device and transport boundary.
+4. Make the simulator exercise the same text protocol boundary as real hardware.
+5. Keep production deployment compatible with Raspberry Pi OS system Python and apt packages.
+6. Prefer ordinary, inspectable Python data over hidden global state.
+7. Make channel and plot layouts data-driven rather than fixed in GUI callback code.
+
+## Stage 2 acquisition design
+
+`AcquisitionSession` is synchronous and deterministic. It owns run state, selected channels, elapsed time, acquired samples, errors, auto-stop behavior, and an optional output sink. It does not own a thread or GUI timer.
+
+`AcquisitionRunner` is a thin scheduler that can run a session in a background thread. A future Qt adapter may instead call `acquire_once()` from a Qt timer. This prevents timing policy from becoming inseparable from acquisition behavior.
+
+`CsvDataWriter` implements the current CSV contract behind a small sink interface. Future output formats can be added without changing acquisition or GUI code.
+
+`SimulatedTextTransport` behaves at the current serial text-protocol boundary. The application therefore tests command encoding, response parsing, calibration, acquisition, and file output together. It also supports injected malformed responses for error testing.
+
+## Architectural constraints
+
+- Do not perform serial reads directly in widgets.
+- Do not store calibration equations in GUI classes.
+- Do not make configuration import Qt.
+- Do not make the simulator inject calibrated floating-point readings above the device boundary.
+- Do not require a production virtual environment or user-facing pip commands.
+- Do not silently preserve known legacy defects when their intended behavior is clear and testable.
+
+## Deferred work
+
+The firmware binary packet protocol remains a future enhancement. It should be introduced as another device/protocol adapter, not as a rewrite of acquisition, plotting, or GUI code.
