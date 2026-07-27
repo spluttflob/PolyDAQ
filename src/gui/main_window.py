@@ -8,7 +8,6 @@ renders samples returned by that controller.
 from __future__ import annotations
 
 import time
-from dataclasses import replace
 from pathlib import Path
 
 from PyQt5.QtCore import QTimer
@@ -32,7 +31,8 @@ from PyQt5.QtWidgets import (
 )
 
 from polydaq.controller import AcquisitionController, RecordingState, StartRecordingRequest
-from polydaq.gui.plot_widget import LivePlotWidget
+from polydaq.gui.channel_controls import ChannelControlPanel
+from polydaq.gui.plot_area import PlotArea
 from polydaq.gui.presenter import build_main_window_model
 from polydaq.hardware.ports import DeviceEndpoint, discover_serial_endpoints
 from polydaq.models import ApplicationConfig, ChannelDefinition
@@ -56,10 +56,8 @@ class MainWindow(QMainWindow):
         self.controller = controller
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._acquire_once)
-        self._channel_checks: dict[str, QCheckBox] = {}
-        self._channel_names: dict[str, QLineEdit] = {}
-        self._value_labels: dict[str, QLabel] = {}
-        self._plots: list[LivePlotWidget] = []
+        self._channel_panel: ChannelControlPanel
+        self._plot_area: PlotArea
         self._build_interface()
         self.refresh_device_list()
         self._apply_recording_state()
@@ -71,7 +69,8 @@ class MainWindow(QMainWindow):
         central = QWidget(self)
         outer = QHBoxLayout(central)
         outer.addLayout(self._build_control_column(), 0)
-        outer.addLayout(self._build_plot_column(), 1)
+        self._plot_area = self._build_plot_area()
+        outer.addWidget(self._plot_area, 1)
         self.setCentralWidget(central)
         self.resize(1180, 760)
 
@@ -105,25 +104,11 @@ class MainWindow(QMainWindow):
         layout.addWidget(choose, 2, 0, 1, 3)
         return box
 
-    def _build_channel_box(self) -> QGroupBox:
-        """Create channel rows dynamically from the active configuration."""
+    def _build_channel_box(self) -> ChannelControlPanel:
+        """Create reusable channel rows from configured domain objects."""
 
-        box = QGroupBox("Channels to Record")
-        layout = QGridLayout(box)
-        for row_index, row in enumerate(self.model.channel_rows):
-            check = QCheckBox(row.abbreviation)
-            edit = QLineEdit(row.default_name)
-            value = QLabel("--")
-            value.setMinimumWidth(70)
-            check.toggled.connect(edit.setEnabled)
-            edit.setEnabled(False)
-            self._channel_checks[row.command] = check
-            self._channel_names[row.command] = edit
-            self._value_labels[row.command] = value
-            layout.addWidget(check, row_index, 0)
-            layout.addWidget(edit, row_index, 1)
-            layout.addWidget(value, row_index, 2)
-        return box
+        self._channel_panel = ChannelControlPanel(self.config.iter_channels(), self)
+        return self._channel_panel
 
     def _build_time_box(self) -> QGroupBox:
         """Create sampling interval and optional automatic-stop controls."""
@@ -172,16 +157,11 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.status)
         return box
 
-    def _build_plot_column(self) -> QVBoxLayout:
-        """Create one isolated plotting widget for every configured plot."""
+    def _build_plot_area(self) -> PlotArea:
+        """Create the configuration-driven plot collection."""
 
-        column = QVBoxLayout()
         colors = {row.command: row.color_name for row in self.model.channel_rows}
-        for panel in self.model.plot_panels:
-            plot = LivePlotWidget(panel, colors)
-            self._plots.append(plot)
-            column.addWidget(plot, 1)
-        return column
+        return PlotArea(self.model.plot_panels, colors, self)
 
     def refresh_device_list(self) -> None:
         """Refresh simulator and serial-port choices without losing selection."""
@@ -213,15 +193,9 @@ class MainWindow(QMainWindow):
         return endpoint if isinstance(endpoint, DeviceEndpoint) else None
 
     def selected_channels(self) -> tuple[ChannelDefinition, ...]:
-        """Return selected channels with any user-edited display names applied."""
+        """Return selected channels with user-edited display names applied."""
 
-        selected: list[ChannelDefinition] = []
-        for channel in self.config.iter_channels():
-            if not self._channel_checks[channel.command].isChecked():
-                continue
-            edited_name = self._channel_names[channel.command].text().strip()
-            selected.append(replace(channel, name=edited_name or channel.name))
-        return tuple(selected)
+        return self._channel_panel.selected_channels()
 
     def start_recording(self) -> None:
         """Validate view settings and ask the controller to begin recording."""
@@ -249,9 +223,8 @@ class MainWindow(QMainWindow):
         )
         try:
             version = self.controller.start(request)
-            for plot in self._plots:
-                plot.clear()
-                plot.set_visible_seconds(self.config.x_max - self.config.x_min)
+            self._channel_panel.clear_values()
+            self._plot_area.begin_recording(self.config.x_max - self.config.x_min)
             interval = self.controller.sample_interval
             assert interval is not None
             self._timer.start(max(1, round(interval * 1000)))
@@ -282,10 +255,8 @@ class MainWindow(QMainWindow):
                 channel.command: value
                 for channel, value in zip(session.channels, sample.values)
             }
-            for command, value in values.items():
-                self._value_labels[command].setText(f"{value:.3f}")
-            for plot in self._plots:
-                plot.append_values(sample.elapsed_seconds, values)
+            self._channel_panel.update_values(values)
+            self._plot_area.append_values(sample.elapsed_seconds, values)
             if self.controller.state is not RecordingState.RECORDING:
                 self._timer.stop()
                 self.status.appendPlainText("Automatic stop completed; data file closed.")
@@ -335,11 +306,7 @@ class MainWindow(QMainWindow):
         self.auto_stop_seconds.setEnabled(
             not recording and self.auto_stop_check.isChecked()
         )
-        for command, check in self._channel_checks.items():
-            check.setEnabled(not recording)
-            self._channel_names[command].setEnabled(
-                not recording and check.isChecked()
-            )
+        self._channel_panel.set_recording_locked(recording)
 
     def _report_error(self, heading: str, error: Exception) -> None:
         """Log an error and display a concise message to the user."""

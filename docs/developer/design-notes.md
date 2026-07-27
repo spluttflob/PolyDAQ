@@ -57,3 +57,21 @@ PolyDAQ source code is written as idiomatic Python for maintainers who are
 reasonably proficient in Python. Accessibility for non-programmer users is
 provided through the GUI, configuration, and user documentation rather than by
 imitating MATLAB or retaining numbered callback structures.
+
+
+## Stage 4B configuration-driven GUI components
+
+A channel is represented in the GUI by one `ChannelRow` object rather than by
+several unrelated widgets stored in parallel dictionaries.  The
+`ChannelControlPanel` creates rows by iterating the configured channel
+definitions, applies recording lock state to the collection, and returns edited
+immutable channel definitions for acquisition.
+
+`PlotArea` similarly owns the configured live plot widgets and routes complete
+sample maps to them.  This is intentionally a small abstraction: its primary
+purpose is to keep the eventual plotting-library replacement local rather than
+allowing backend details to spread through `MainWindow`.
+
+The source remains idiomatic Python.  Configuration order is preserved, but no
+implementation logic depends on user-facing names such as `T1` or on one-based
+numbering conventions.
