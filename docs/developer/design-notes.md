@@ -40,3 +40,20 @@ The behavior inventory records **what** PolyDAQ must do. This document records *
 ## Deferred work
 
 The firmware binary packet protocol remains a future enhancement. It should be introduced as another device/protocol adapter, not as a rewrite of acquisition, plotting, or GUI code.
+
+## Stage 4 application composition
+
+The main window is a view, not the composition root. `PolyDAQApplication`
+constructs the configuration, controller, and window. The controller owns the
+runtime acquisition objects and exposes operations expressed in application
+terms: start, acquire one sample, and stop.
+
+The GUI may enumerate and select device endpoints, but it does not construct
+serial transports, parse firmware responses, calibrate readings, or write CSV
+records. This boundary is intended to remain stable when a future binary
+protocol is introduced.
+
+PolyDAQ source code is written as idiomatic Python for maintainers who are
+reasonably proficient in Python. Accessibility for non-programmer users is
+provided through the GUI, configuration, and user documentation rather than by
+imitating MATLAB or retaining numbered callback structures.
